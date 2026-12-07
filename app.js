@@ -4,11 +4,26 @@
   const byId = id => document.getElementById(id);
   const setIcon = (button, name) => button.querySelector('use').setAttribute('href', '#' + name);
   const setLabel = (button, text) => { button.querySelector('span').textContent = text; };
+  const scene = byId('scene');
+  const greeting = byId('greeting');
   const treeCanvas = byId('tree');
   const tree = window.createChristmasTree(treeCanvas);
   const music = window.createHolidayMusic();
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const effects = window.createChristmasEffects(byId('magic'), tree);
+
+  function replayGreeting() {
+    if (!greeting.getAnimations) return;
+    for (const animation of greeting.getAnimations({ subtree: true })) {
+      animation.cancel();
+      animation.play();
+    }
+  }
+  function syncGreetingVisibility() {
+    scene.classList.toggle('page-hidden', document.hidden);
+  }
+  document.addEventListener('visibilitychange', syncGreetingVisibility);
+  syncGreetingVisibility();
 
   function paintStars() {
     const sky = byId('sky');
@@ -89,6 +104,7 @@
   byId('replay').addEventListener('click', () => {
     setScattered(false);
     tree.replayGather();
+    replayGreeting();
   });
   let drag = null;
   let ignoreClick = false;
@@ -116,9 +132,10 @@
     }
   });
 
-  const swatches = document.querySelectorAll('[data-theme]');
+  const swatches = document.querySelectorAll('.swatch[data-theme]');
   for (const swatch of swatches) {
     swatch.addEventListener('click', () => {
+      scene.dataset.theme = swatch.dataset.theme;
       tree.setTheme(swatch.dataset.theme);
       effects.setTheme(swatch.dataset.theme);
       for (const item of swatches) item.setAttribute('aria-pressed', item === swatch);
@@ -135,6 +152,7 @@
     control.addEventListener('click', () => apply(control.getAttribute('aria-checked') !== 'true'));
   }
   function setEffects(value) {
+    scene.classList.toggle('effects-paused', !value);
     effects.setEnabled(value);
     tree.setEffects(value);
     byId('effects').setAttribute('aria-checked', value);
@@ -157,7 +175,6 @@
   document.addEventListener('pointerdown', event => {
     if (!settings.hidden && !settings.contains(event.target) && !settingsButton.contains(event.target)) showSettings(false);
   });
-  const scene = byId('scene');
   const restoreButton = byId('restore-ui');
   function setHidden(hidden) {
     showSettings(false);

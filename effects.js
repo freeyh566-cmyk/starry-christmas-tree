@@ -10,6 +10,14 @@
     let enabled = !matchMedia('(prefers-reduced-motion: reduce)').matches;
     let palette = colors.rose, nextMeteor = 2.2, lastTrail = 0, disposed = false;
     const motes = [], meteors = [], rings = [];
+    const rockets = [], fireworkSparks = [];
+    let nextFirework = 4, fireworkSide = 0;
+    const fireworkSprites = Array.from({ length: 3 }, () => {
+      const image = document.createElement('canvas');
+      image.width = image.height = 32;
+      return image;
+    });
+    let fireworkColors = [];
     const orbitSegments = 112;
     const orbitPoints = Array.from({ length: orbitSegments + 1 }, () => ({ x: 0, y: 0, depth: 0, perspective: 1 }));
     const stars = Array.from({ length: 32 }, (_, i) => ({
@@ -29,6 +37,18 @@
       glow.addColorStop(1, `rgba(${palette[0]},0)`);
       brush.fillStyle = glow;
       brush.fillRect(0, 0, 64, 64);
+      fireworkColors = [palette[0], palette[1], '255,213,152'];
+      fireworkSprites.forEach((image, index) => {
+        const paint = image.getContext('2d');
+        const light = paint.createRadialGradient(16, 16, 0, 16, 16, 16);
+        light.addColorStop(0, '#fffdf6');
+        light.addColorStop(.13, '#fff8ee');
+        light.addColorStop(.34, `rgba(${fireworkColors[index]},.8)`);
+        light.addColorStop(1, `rgba(${fireworkColors[index]},0)`);
+        paint.clearRect(0, 0, 32, 32);
+        paint.fillStyle = light;
+        paint.fillRect(0, 0, 32, 32);
+      });
     }
     function glow(x, y, radius, alpha) {
       ctx.globalAlpha = alpha;
@@ -114,6 +134,103 @@
       glow(head.x, head.y, 12 * size * head.perspective, intensity);
       sparkle(head.x, head.y, 3.3 * size * head.perspective, intensity);
     }
+    function fireworkGlow(x, y, radius, alpha, color) {
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(fireworkSprites[color], x - radius, y - radius, radius * 2, radius * 2);
+    }
+    function launchFirework(delay = 0) {
+      if (!enabled || disposed || document.hidden || rockets.length >= 4) return;
+      const side = fireworkSide++ % 2;
+      const besideTitle = tree.getPose().offset > 0;
+      const scale = Math.min(1, width / 650, height / 500);
+      const radius = Math.min(width * .15, height * .15, 108);
+      // Wide layouts have the greeting on the left; launch above its right edge.
+      const lane = besideTitle ? (side ? .86 : .47) : (side ? .81 : .19);
+      const x = Math.max(radius + 8, Math.min(width - radius - 8, width * lane + (Math.random() - .5) * width * .025));
+      const y = height * (besideTitle ? .20 + Math.random() * .07 : .30 + Math.random() * .08);
+      rockets.push({ x, y, fromX: x + (Math.random() - .5) * 35 * scale,
+        fromY: height * .83, age: -delay, life: 1.15 + Math.random() * .25,
+        radius, scale, color: side ? 2 : 0 });
+      schedule();
+    }
+    function addFireworkSpark(spark) {
+      if (fireworkSparks.length >= (width < 600 ? 240 : 420)) return;
+      fireworkSparks.push(spark);
+    }
+    function explodeFirework(rocket) {
+      const rays = width < 600 ? 16 : 26;
+      const rotation = Math.random() * TAU;
+      for (let ray = 0; ray < rays; ray++) {
+        const angle = rotation + (ray + Math.random() * .12) / rays * TAU;
+        for (let layer = 0; layer < 3; layer++) {
+          const speed = rocket.radius * (.60 + layer * .28 + Math.random() * .12);
+          addFireworkSpark({ x: rocket.x, y: rocket.y,
+            vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+            age: 0, life: 1.9 + Math.random() * .7, size: (.9 + Math.random() * .55) * Math.max(.7, rocket.scale),
+            gravity: 20 * Math.max(.65, rocket.scale), color: ray % 4 === 0 ? 2 : layer % 2,
+            secondaryAt: layer === 2 && ray % 5 === 0 ? .8 + Math.random() * .4 : 0 });
+        }
+      }
+    }
+    function drawFireworks(dt) {
+      ctx.lineCap = 'round';
+      for (let i = rockets.length - 1; i >= 0; i--) {
+        const rocket = rockets[i];
+        rocket.age += dt;
+        if (rocket.age < 0) continue;
+        if (rocket.age >= rocket.life) {
+          explodeFirework(rocket);
+          rockets.splice(i, 1);
+          continue;
+        }
+        const progress = rocket.age / rocket.life;
+        const lift = 1 - (1 - progress) ** 2;
+        const x = rocket.fromX + (rocket.x - rocket.fromX) * progress;
+        const y = rocket.fromY + (rocket.y - rocket.fromY) * lift;
+        const fade = Math.min(1, progress * 7);
+        // Sample the ascent for a tapered trail without retaining per-frame points.
+        for (let tail = 10; tail >= 1; tail--) {
+          const t = Math.max(0, progress - tail * .018);
+          const tailLift = 1 - (1 - t) ** 2;
+          fireworkGlow(rocket.fromX + (rocket.x - rocket.fromX) * t,
+            rocket.fromY + (rocket.y - rocket.fromY) * tailLift,
+            (4 - tail * .21) * Math.max(.7, rocket.scale),
+            (1 - tail / 11) * .48 * fade, rocket.color);
+        }
+        fireworkGlow(x, y, 7 * Math.max(.7, rocket.scale), fade, rocket.color);
+      }
+      const drag = Math.exp(-dt * 1.05);
+      for (let i = fireworkSparks.length - 1; i >= 0; i--) {
+        const spark = fireworkSparks[i];
+        spark.age += dt;
+        if (spark.age >= spark.life) { fireworkSparks.splice(i, 1); continue; }
+        spark.vx *= drag;
+        spark.vy = spark.vy * drag + spark.gravity * dt;
+        spark.x += spark.vx * dt;
+        spark.y += spark.vy * dt;
+        const fade = Math.min(1, spark.age / .08) * (1 - spark.age / spark.life) ** 1.25;
+        ctx.globalAlpha = fade * .72;
+        ctx.strokeStyle = `rgb(${fireworkColors[spark.color]})`;
+        ctx.lineWidth = spark.size;
+        ctx.beginPath();
+        ctx.moveTo(spark.x - spark.vx * .09, spark.y - spark.vy * .09);
+        ctx.lineTo(spark.x, spark.y);
+        ctx.stroke();
+        fireworkGlow(spark.x, spark.y, spark.size * 3.6, fade * .9, spark.color);
+        if (spark.star) sparkle(spark.x, spark.y, spark.size * 1.4, fade * .55);
+        if (spark.secondaryAt && spark.age >= spark.secondaryAt) {
+          spark.secondaryAt = 0;
+          for (let j = 0; j < 4; j++) {
+            const angle = j / 4 * TAU + spark.age;
+            addFireworkSpark({ x: spark.x, y: spark.y,
+              vx: spark.vx * .2 + Math.cos(angle) * 17,
+              vy: spark.vy * .2 + Math.sin(angle) * 17,
+              age: 0, life: .55 + Math.random() * .35, size: spark.size * .65,
+              gravity: spark.gravity, color: 2, star: j === 0, secondaryAt: 0 });
+          }
+        }
+      }
+    }
     function addMeteor(delay = 0) {
       if (meteors.length >= 5) return;
       const distance = Math.min(width * .73, 650);
@@ -151,7 +268,9 @@
       const point = anchor(1.102);
       burst(point.x, point.y, 1.5);
       addMeteor(); addMeteor(.42); addMeteor(.84);
+      launchFirework(); launchFirework(.65); launchFirework(1.3);
       nextMeteor = time + 7;
+      nextFirework = time + 7;
       schedule();
     }
     function drawMeteors(dt) {
@@ -185,6 +304,8 @@
       ctx.clearRect(0, 0, width, height);
       ctx.globalCompositeOperation = 'lighter';
       if (time >= nextMeteor) { addMeteor(); nextMeteor = time + 4.5 + Math.random() * 3; }
+      if (time >= nextFirework) { launchFirework(); nextFirework = time + 5 + Math.random() * 3; }
+      drawFireworks(dt);
       for (const star of stars) {
         const alpha = Math.pow((Math.sin(time * .85 + star.phase) + 1) / 2, 7) * .58;
         if (alpha > .025) sparkle(star.x * width, star.y * height, star.size, alpha);
@@ -229,7 +350,8 @@
       const dpr = Math.min(devicePixelRatio || 1, 1.5);
       canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      motes.length = rings.length = meteors.length = 0;
+      motes.length = rings.length = meteors.length = rockets.length = fireworkSparks.length = 0;
+      nextFirework = time + 4;
     }
     function visibility() {
       previous = null;
@@ -246,15 +368,17 @@
       setTheme(key) { if (colors[key]) { palette = colors[key]; colorSprite(); } },
       setEnabled(value) {
         enabled = Boolean(value); previous = null;
-        if (enabled) { nextMeteor = time + 1; schedule(); }
+        if (enabled) { nextMeteor = time + 1; nextFirework = time + 4; schedule(); }
         else {
           cancelAnimationFrame(frame); frame = 0;
-          motes.length = rings.length = meteors.length = 0;
+          motes.length = rings.length = meteors.length = rockets.length = fireworkSparks.length = 0;
           ctx.clearRect(0, 0, width, height);
         }
       },
       destroy() {
         disposed = true; cancelAnimationFrame(frame); observer?.disconnect();
+        motes.length = rings.length = meteors.length = rockets.length = fireworkSparks.length = 0;
+        ctx.clearRect(0, 0, width, height);
         window.removeEventListener('resize', resize);
         document.removeEventListener('visibilitychange', visibility);
       }
